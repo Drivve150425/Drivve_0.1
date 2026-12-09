@@ -14,6 +14,9 @@ SERVICE_ACCOUNT_PATH = os.path.join(
 
 firebase_app = None
 
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+
+
 def init_firebase_admin():
     global firebase_app
     if firebase_app is not None:
@@ -54,8 +57,9 @@ def verify_firebase_token(id_token: str) -> dict:
     Raises ValueError on failure.
     """
     if firebase_app is None:
-        # Development fallback: skip verification
-        print("⚠️  Firebase Admin not initialized — skipping token verification")
+        if ENVIRONMENT == "production":
+            raise ValueError("Firebase Admin SDK not initialized — authentication unavailable in production")
+        print("⚠️  Firebase Admin not initialized — using development fallback")
         return {"uid": "dev-uid", "phone_number": None}
 
     try:
@@ -63,6 +67,7 @@ def verify_firebase_token(id_token: str) -> dict:
         return decoded_token
     except Exception as e:
         raise ValueError(f"Invalid Firebase ID token: {e}")
+
 
 def send_sms(phone_number: str, message: str):
     """
@@ -82,4 +87,3 @@ def send_sms(phone_number: str, message: str):
     print(f"   Use frontend Firebase Phone Auth or integrate Twilio/MSG91 for SMS")
     print(f"   OTP code: {message}")
     return False
-

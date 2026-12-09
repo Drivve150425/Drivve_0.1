@@ -2,20 +2,31 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 import os
+from dotenv import load_dotenv
 
-# Database configuration - CORRECTED
-POSTGRES_USER = "postgres.stohdpgkkhdfrvfwcrzd"
-POSTGRES_PASSWORD = "Shandrivve2026"  # Your actual password ✅
-POSTGRES_SERVER = "aws-1-ap-southeast-2.pooler.supabase.com"  # Changed from "db" to "localhost" 
-POSTGRES_PORT = "6543"
-POSTGRES_DB = "postgres"  # Your database name ✅
+load_dotenv()
+
+# Database configuration from environment variables
+POSTGRES_USER = os.getenv("POSTGRES_USER")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
+POSTGRES_SERVER = os.getenv("POSTGRES_SERVER")
+POSTGRES_PORT = os.getenv("POSTGRES_PORT", "6543")
+POSTGRES_DB = os.getenv("POSTGRES_DB")
 
 # Create database URL
-DATABASE_URL=f"postgresql://postgres.stohdpgkkhdfrvfwcrzd:Shandrivve2026@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres"
-print(f"🔗 DATABASE_URL: {DATABASE_URL}")  # For debugging
+DATABASE_URL = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
+
+# Validate required database configuration
+_required_db_vars = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_SERVER", "POSTGRES_DB"]
+_missing_db_vars = [var for var in _required_db_vars if not os.getenv(var)]
+if _missing_db_vars:
+    raise RuntimeError(
+        f"Missing required database environment variables: {', '.join(_missing_db_vars)}. "
+        f"See .env.example for required configuration."
+    )
 
 # Create engine
-engine = create_engine(DATABASE_URL, echo=True)  # Added echo for debugging
+engine = create_engine(DATABASE_URL, echo=True)
 
 # Create session
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -30,46 +41,3 @@ def get_db():
         yield db
     finally:
         db.close()
-# from sqlalchemy import create_engine
-# from sqlalchemy.ext.declarative import declarative_base
-# from sqlalchemy.orm import sessionmaker
-
-# # Azure PostgreSQL configuration
-# POSTGRES_USER = "socialdrivve"
-# POSTGRES_PASSWORD = "Drivve%402026"
-# POSTGRES_SERVER = "drivvedb.postgres.database.azure.com"
-# POSTGRES_PORT = "5432"
-# POSTGRES_DB = "postgres"
-
-# # Azure database URL
-# DATABASE_URL = (
-#     f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
-#     f"@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
-#     f"?sslmode=require"
-# )
-
-# print(f"🔗 DATABASE_URL: {DATABASE_URL}")
-
-# # Create engine
-# engine = create_engine(
-#     DATABASE_URL,
-#     echo=True
-# )
-
-# # Session
-# SessionLocal = sessionmaker(
-#     autocommit=False,
-#     autoflush=False,
-#     bind=engine
-# )
-
-# # Base model
-# Base = declarative_base()
-
-# # Dependency
-# def get_db():
-#     db = SessionLocal()
-#     try:
-#         yield db
-#     finally:
-#         db.close()

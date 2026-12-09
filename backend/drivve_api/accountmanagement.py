@@ -47,11 +47,11 @@ def deactivate_account(payload: dict, db: Session = Depends(get_db)):
     }
 
 def delete_expired_deactivated_users(db: Session):
-    cutoff =datetime.now(timezone.utc) - timedelta(days=30)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
 
     expired = db.query(AccountDeactivation).filter(
-        AccountDeactivation.is_active == True,
-        AccountDeactivation.deactivated_at < cutoff
+        AccountDeactivation.is_deactivated == True,
+        AccountDeactivation.created_at < cutoff
     ).all()
 
     for record in expired:

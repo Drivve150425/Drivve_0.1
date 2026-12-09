@@ -23,6 +23,8 @@ except Exception as e:
     print("⚠️ Firebase Admin not available:", e)
     send_sms = None
 
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+
 router = APIRouter()
 
 
@@ -61,10 +63,10 @@ async def send_otp_endpoint(phone_data: dict, db: Session = Depends(get_db)):
 
         print("✅ OTP SAVED IN DB")
         print("📞 Phone:", phone_number)
-        print("🔢 OTP:", otp_code)
         print("⏳ Expires", expires_at.isoformat())
 
         # SMS DELIVERY via Firebase Admin (non-blocking)
+        sms_sent = False
         if send_sms:
             try:
                 message = f"Your Drivve verification code is {otp_code}. Valid for 10 minutes. Do not share."
@@ -78,14 +80,29 @@ async def send_otp_endpoint(phone_data: dict, db: Session = Depends(get_db)):
         else:
             print("⚠️ Firebase Admin not initialized - SMS skipped (non-blocking)")
 
+        # Production: require SMS delivery, never expose OTP
+        if ENVIRONMENT == "production":
+            if not sms_sent:
+                raise HTTPException(
+                    status_code=503,
+                    detail="SMS delivery unavailable. OTP cannot be delivered."
+                )
+            return {
+                "success": True,
+                "phone_number": phone_number,
+                "expires_at": expires_at.isoformat(),
+            }
+
+        # Development: expose OTP for testing when SMS is unavailable
         return {
             "success": True,
             "phone_number": phone_number,
             "expires_at": expires_at.isoformat(),
-            "otp": otp_code  # DEBUG ONLY
-
+            "otp": otp_code  # Development only - never expose in production
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
         print("❌ SEND OTP ERROR:", str(e))

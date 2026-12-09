@@ -7,11 +7,11 @@ def verify_database_config():
     
     # Print configuration
     print(f"📊 User: {POSTGRES_USER}")
-    print(f"🔐 Password: {POSTGRES_PASSWORD}")
+    print(f"🔐 Password: {'*' * 8 if POSTGRES_PASSWORD else 'not set'}")
     print(f"🌐 Server: {POSTGRES_SERVER}")
     print(f"🔌 Port: {POSTGRES_PORT}")
     print(f"🗄️ Database: {POSTGRES_DB}")
-    print(f"🔗 URL: {DATABASE_URL}")
+    print(f"🔗 URL: postgresql://{POSTGRES_USER}:{'*' * 8 if POSTGRES_PASSWORD else ''}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}")
     print("-" * 50)
     
     # Test connection

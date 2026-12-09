@@ -5,6 +5,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 BASE_URL = os.getenv("BASE_URLS")
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 
 class Settings:
     # API Settings
@@ -18,17 +19,17 @@ class Settings:
     DEBUG = True  # Set to False in production
     
     # Database Settings
-    POSTGRES_USER = "postgres"
-    POSTGRES_PASSWORD = "Drivve"
-    POSTGRES_SERVER = "localhost"
-    POSTGRES_PORT = "5432"
-    POSTGRES_DB = "drivve_db"
+    POSTGRES_USER = os.getenv("POSTGRES_USER")
+    POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
+    POSTGRES_SERVER = os.getenv("POSTGRES_SERVER")
+    POSTGRES_PORT = os.getenv("POSTGRES_PORT", "5432")
+    POSTGRES_DB = os.getenv("POSTGRES_DB")
     
     # CORS Settings
     ALLOWED_ORIGINS = [
         "*",  # Allow all for development
         "http://localhost:19000",
-        f"{BASE_URL}:19000",
+        f"{BASE_URL}:19000" if BASE_URL else "http://localhost:19000",
         "exp://192.168.1.2:19000"
     ]
 
