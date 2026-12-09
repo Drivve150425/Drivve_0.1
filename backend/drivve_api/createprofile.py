@@ -22,7 +22,7 @@
 #     create_access_token,
 #     create_refresh_token
 # )
-# router = APIRouter()
+router = APIRouter()
 
 # BASE_URL = os.getenv("BASE_URLS")
 # SUPABASE_URL = os.getenv("SUPABASE_URL")
