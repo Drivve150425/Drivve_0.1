@@ -973,87 +973,19 @@ from utils.jwt_helper import (
 )
 from user_id_generator import generate_user_id
 
-# Azure Communication Services Email imports
-from azure.communication.email import EmailClient
+# Supabase Storage Configuration
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
 
-# Azure Blob Storage imports
-from azure.storage.blob import BlobServiceClient, ContentSettings
-from azure.core.exceptions import AzureError
+import requests
 
-router = APIRouter()
-
-# Azure Email Configuration
-AZURE_EMAIL_CONNECTION_STRING = os.getenv("AZURE_EMAIL_CONNECTION_STRING")
-AZURE_EMAIL_FROM = "DoNotReply@drivve.in"  # Fixed sender address as required
-
-# Initialize Azure Email Client
-try:
-    email_client = EmailClient.from_connection_string(AZURE_EMAIL_CONNECTION_STRING)
-except Exception as e:
-    print(f"Failed to initialize Azure Email Client: {str(e)}")
-    email_client = None
-
-# Azure Storage Configuration
-AZURE_STORAGE_CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-AZURE_CONTAINER_NAME = os.getenv("AZURE_CONTAINER_NAME")
-AZURE_STORAGE_URL = os.getenv("AZURE_STORAGE_URL")
-
-# Initialize Azure Blob Service Client
-try:
-    blob_service_client = BlobServiceClient.from_connection_string(AZURE_STORAGE_CONNECTION_STRING)
-    container_client = blob_service_client.get_container_client(AZURE_CONTAINER_NAME)
-    # Create container if it doesn't exist
-    try:
-        container_client.create_container()
-    except Exception as e:
-        # Container already exists
-        pass
-except Exception as e:
-    print(f"Failed to initialize Azure Blob Storage: {str(e)}")
-    blob_service_client = None
-
-
-# ================= AZURE BLOB STORAGE UPLOAD =================
-
-def upload_to_azure(file_bytes, file_path, content_type="image/jpeg"):
-    """
-    Upload a file to Azure Blob Storage
-    
-    Args:
-        file_bytes: Bytes of the file to upload
-        file_path: Path within the container (e.g., "profile/123.jpg")
-        content_type: MIME type of the file
-    
-    Returns:
-        Public URL of the uploaded file
-    """
-    if not blob_service_client:
-        raise Exception("Azure Blob Storage client not initialized")
-    
-    try:
-        # Get blob client
-        blob_client = blob_service_client.get_blob_client(
-            container=AZURE_CONTAINER_NAME, 
-            blob=file_path
-        )
-        
-        # Upload the file
-        blob_client.upload_blob(
-            file_bytes, 
-            overwrite=True,
-            content_settings=ContentSettings(content_type=content_type)
-        )
-        
-        # Generate public URL
-        public_url = f"{AZURE_STORAGE_URL}/{AZURE_CONTAINER_NAME}/{file_path}"
-        
-        return public_url
-        
-    except AzureError as e:
-        raise Exception(f"Azure upload failed: {str(e)}")
-    except Exception as e:
-        raise Exception(f"Upload failed: {str(e)}")
-
+def upload_to_supabase(file_bytes, file_path):
+    url = f"{SUPABASE_URL}/storage/v1/object/drivve/{file_path}?upsert=true"
+    headers = {"Authorization": f"Bearer {SUPABASE_KEY}", "apikey": SUPABASE_KEY, "Content-Type": "image/jpeg"}
+    response = requests.put(url, headers=headers, data=file_bytes)
+    if response.status_code not in [200, 201]:
+        raise Exception(f"Upload failed: {response.text}")
+    return f"{SUPABASE_URL}/storage/v1/object/public/drivve/{file_path}"
 
 # ================= EMAIL OTP WITH AZURE =================
 

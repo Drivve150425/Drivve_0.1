@@ -492,76 +492,19 @@ from fastapi import APIRouter
 from dotenv import load_dotenv
 from sqlalchemy import text
 
-# Azure Blob Storage imports
-from azure.storage.blob import BlobServiceClient, ContentSettings
-from azure.core.exceptions import AzureError
+# Supabase Storage Configuration
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
 
-load_dotenv()
+import requests
 
-router = APIRouter()
-
-# Azure Storage Configuration
-AZURE_STORAGE_CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-AZURE_CONTAINER_NAME = os.getenv("AZURE_CONTAINER_NAME")
-AZURE_STORAGE_URL = os.getenv("AZURE_STORAGE_URL")
-# Initialize Azure Blob Service Client
-try:
-    blob_service_client = BlobServiceClient.from_connection_string(AZURE_STORAGE_CONNECTION_STRING)
-    container_client = blob_service_client.get_container_client(AZURE_CONTAINER_NAME)
-    # Create container if it doesn't exist
-    try:
-        container_client.create_container()
-    except Exception as e:
-        # Container already exists
-        pass
-except Exception as e:
-    print(f"Failed to initialize Azure Blob Storage: {str(e)}")
-    blob_service_client = None
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Helper: Upload file to Azure Blob Storage
-# ─────────────────────────────────────────────────────────────────────────────
-
-def upload_to_azure(file_bytes, file_path, content_type="image/jpeg"):
-    """
-    Upload a file to Azure Blob Storage
-    
-    Args:
-        file_bytes: Bytes of the file to upload
-        file_path: Path within the container (e.g., "profile/123.jpg")
-        content_type: MIME type of the file
-    
-    Returns:
-        Public URL of the uploaded file
-    """
-    if not blob_service_client:
-        raise Exception("Azure Blob Storage client not initialized")
-    
-    try:
-        # Get blob client
-        blob_client = blob_service_client.get_blob_client(
-            container=AZURE_CONTAINER_NAME, 
-            blob=file_path
-        )
-        
-        # Upload the file
-        blob_client.upload_blob(
-            file_bytes, 
-            overwrite=True,
-            content_settings=ContentSettings(content_type=content_type)
-        )
-        
-        # Generate public URL
-        public_url = f"{AZURE_STORAGE_URL}/{AZURE_CONTAINER_NAME}/{file_path}"
-        
-        return public_url
-        
-    except AzureError as e:
-        raise Exception(f"Azure upload failed: {str(e)}")
-    except Exception as e:
-        raise Exception(f"Upload failed: {str(e)}")
-
+def upload_to_supabase(file_bytes, file_path):
+    url = f"{SUPABASE_URL}/storage/v1/object/drivve/{file_path}?upsert=true"
+    headers = {"Authorization": f"Bearer {SUPABASE_KEY}", "apikey": SUPABASE_KEY, "Content-Type": "image/jpeg"}
+    response = requests.put(url, headers=headers, data=file_bytes)
+    if response.status_code not in [200, 201]:
+        raise Exception(f"Upload failed: {response.text}")
+    return f"{SUPABASE_URL}/storage/v1/object/public/drivve/{file_path}"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helper: safe attribute read (returns False if column doesn't exist yet)
@@ -882,7 +825,7 @@ async def update_profile_picture(
         filename   = f"{uuid.uuid4()}.jpg"
         file_path  = f"profile/{filename}"
         file_bytes = await profile_picture.read()
-        image_url  = upload_to_azure(file_bytes, file_path, "image/jpeg")
+        image_url  = upload_to_supabase(file_bytes, file_path, "image/jpeg")
         user.profile_picture = image_url
         db.commit()
         return {"success": True, "profile_picture": image_url}
@@ -1005,7 +948,7 @@ async def update_avatar(data: UpdateAvatarRequest, db: Session = Depends(get_db)
     try:
         # Avatar files should be pre-uploaded to Azure container
         avatar_file_path = f"avatars/{data.avatar_name}"
-        avatar_url = f"{AZURE_STORAGE_URL}/{AZURE_CONTAINER_NAME}/{avatar_file_path}"
+        avatar_url = f"{os.getenv('SUPABASE_URL')}/storage/v1/object/public/drivve/{avatar_file_path}"
         user.profile_picture = avatar_url
         user.updated_at = datetime.now(timezone.utc)
         db.commit()
