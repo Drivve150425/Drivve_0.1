@@ -14,8 +14,17 @@ POSTGRES_PORT = os.getenv("POSTGRES_PORT", "6543")
 POSTGRES_DB = os.getenv("POSTGRES_DB")
 
 # Create database URL
-DATABASE_URL = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
+from sqlalchemy.engine import URL
 
+DATABASE_URL = URL.create(
+    drivername="postgresql+psycopg2",
+    username=POSTGRES_USER,
+    password=POSTGRES_PASSWORD,
+    host=POSTGRES_SERVER,
+    port=int(POSTGRES_PORT),
+    database=POSTGRES_DB,
+    query={"sslmode": "require"}
+)
 # Validate required database configuration
 _required_db_vars = ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_SERVER", "POSTGRES_DB"]
 _missing_db_vars = [var for var in _required_db_vars if not os.getenv(var)]
