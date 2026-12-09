@@ -13,75 +13,30 @@ from fastapi import APIRouter
 from models import DBList
 from datetime import datetime, timezone
 
-# Azure Blob Storage imports
-from azure.storage.blob import BlobServiceClient, ContentSettings
-from azure.core.exceptions import AzureError
-
+# Supabase Storage Configuration
+from fastapi import APIRouter
 router = APIRouter()
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
 
-# Azure Storage Configuration
-AZURE_STORAGE_CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-AZURE_CONTAINER_NAME = os.getenv("AZURE_CONTAINER_NAME")
-AZURE_STORAGE_URL = os.getenv("AZURE_STORAGE_URL")
+import requests
 
-# Initialize Azure Blob Service Client
-try:
-    blob_service_client = BlobServiceClient.from_connection_string(AZURE_STORAGE_CONNECTION_STRING)
-    container_client = blob_service_client.get_container_client(AZURE_CONTAINER_NAME)
-    # Create container if it doesn't exist
-    try:
-        container_client.create_container()
-    except Exception as e:
-        # Container already exists
-        pass
-except Exception as e:
-    print(f"Failed to initialize Azure Blob Storage: {str(e)}")
-    blob_service_client = None
+def upload_to_supabase(file_bytes, file_path):
+    url = f"{SUPABASE_URL}/storage/v1/object/drivve/{file_path}?upsert=true"
+    headers = {
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "apikey": SUPABASE_KEY,
+        "Content-Type": "image/jpeg"
+    }
+    response = requests.put(url, headers=headers, data=file_bytes)
+    if response.status_code not in [200, 201]:
+        raise Exception(f"Upload failed: {response.text}")
+    return f"{SUPABASE_URL}/storage/v1/object/public/drivve/{file_path}"
 
+def delete_from_supabase(file_url):
+    return
 
-# ===================== AZURE BLOB STORAGE FUNCTIONS =====================
-
-def upload_to_azure(file_bytes, file_path, content_type="image/jpeg"):
-    """
-    Upload a file to Azure Blob Storage
-    
-    Args:
-        file_bytes: Bytes of the file to upload
-        file_path: Path within the container (e.g., "vehicles/123.jpg")
-        content_type: MIME type of the file
-    
-    Returns:
-        Public URL of the uploaded file
-    """
-    if not blob_service_client:
-        raise Exception("Azure Blob Storage client not initialized")
-    
-    try:
-        # Get blob client
-        blob_client = blob_service_client.get_blob_client(
-            container=AZURE_CONTAINER_NAME, 
-            blob=file_path
-        )
-        
-        # Upload the file
-        blob_client.upload_blob(
-            file_bytes, 
-            overwrite=True,
-            content_settings=ContentSettings(content_type=content_type)
-        )
-        
-        # Generate public URL
-        public_url = f"{AZURE_STORAGE_URL}/{AZURE_CONTAINER_NAME}/{file_path}"
-        
-        return public_url
-        
-    except AzureError as e:
-        raise Exception(f"Azure upload failed: {str(e)}")
-    except Exception as e:
-        raise Exception(f"Upload failed: {str(e)}")
-
-
-def delete_from_azure(file_url):
+def delete_from_supabase(file_url):
     """
     Delete a file from Azure Blob Storage
     """
@@ -201,7 +156,7 @@ async def add_vehicle(
             file_bytes = await photo.read()
             filename = f"{uuid.uuid4()}.jpg"
             file_path = f"vehicles/{filename}"
-            photo_url = upload_to_azure(file_bytes, file_path, "image/jpeg")
+            photo_url = upload_to_supabase(file_bytes, file_path, "image/jpeg")
             photo_urls.append(photo_url)
             if idx == 0:  # First photo as main
                 main_photo_url = photo_url
@@ -303,7 +258,7 @@ async def update_vehicle(
     # Delete photos that are not in existing_urls
     for old_photo in old_photos:
         if old_photo and old_photo not in existing_urls:
-            delete_from_azure(old_photo)
+            delete_from_supabase(old_photo)
 
     # Upload new photos
     new_photo_urls = []
@@ -313,7 +268,7 @@ async def update_vehicle(
                 file_bytes = await photo.read()
                 filename = f"{uuid.uuid4()}.jpg"
                 file_path = f"vehicles/{filename}"
-                photo_url = upload_to_azure(file_bytes, file_path, "image/jpeg")
+                photo_url = upload_to_supabase(file_bytes, file_path, "image/jpeg")
                 new_photo_urls.append(photo_url)
 
     # Combine existing and new photos (max 5)
@@ -382,7 +337,7 @@ def delete_vehicle(vehicle_id: int, db: Session = Depends(get_db)):
     
     for photo_url in photo_urls:
         if photo_url:
-            delete_from_azure(photo_url)
+            delete_from_supabase(photo_url)
 
     db.delete(vehicle)
     db.commit()
