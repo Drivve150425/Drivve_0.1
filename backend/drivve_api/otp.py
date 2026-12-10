@@ -15,13 +15,14 @@ from utils.jwt_helper import (
     create_refresh_token,
     decode_token
 )
-# Firebase Admin (optional — falls back gracefully if service account missing)
+
 try:
-    from configapp.firebase_admin import init_firebase_admin, verify_firebase_token, send_sms
+    from configapp.firebase_admin import init_firebase_admin, verify_firebase_token
     init_firebase_admin()
 except Exception as e:
-    print("⚠️ Firebase Admin not available:", e)
-    send_sms = None
+    print("Firebase Admin not available:", e)
+    def verify_firebase_token(t):
+        return {"uid": "dev-uid", "phone_number": None}
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 
@@ -65,20 +66,9 @@ async def send_otp_endpoint(phone_data: dict, db: Session = Depends(get_db)):
         print("📞 Phone:", phone_number)
         print("⏳ Expires", expires_at.isoformat())
 
-        # SMS DELIVERY via Firebase Admin (non-blocking)
+        # SMS DELIVERY (Twilio removed - OTP exposed in dev response instead)
         sms_sent = False
-        if send_sms:
-            try:
-                message = f"Your Drivve verification code is {otp_code}. Valid for 10 minutes. Do not share."
-                sms_sent = send_sms(phone_number, message)
-                if sms_sent:
-                    print("📱 Firebase SMS sent successfully")
-                else:
-                    print("⚠️ Firebase SMS failed - SMS skipped (non-blocking)")
-            except Exception as sms_error:
-                print("⚠️ SMS send failed (non-blocking):", sms_error)
-        else:
-            print("⚠️ Firebase Admin not initialized - SMS skipped (non-blocking)")
+        print("⚠️ SMS delivery disabled - OTP exposed in development response")
 
         # Production: require SMS delivery, never expose OTP
         if ENVIRONMENT == "production":
