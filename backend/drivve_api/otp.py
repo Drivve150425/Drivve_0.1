@@ -25,6 +25,7 @@ except Exception as e:
         return {"uid": "dev-uid", "phone_number": None}
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+FREE_SMS = os.getenv("FREE_SMS", "n").lower() == "y"
 
 router = APIRouter()
 
@@ -66,9 +67,43 @@ async def send_otp_endpoint(phone_data: dict, db: Session = Depends(get_db)):
         print("📞 Phone:", phone_number)
         print("⏳ Expires", expires_at.isoformat())
 
-        # SMS DELIVERY (Twilio removed - OTP exposed in dev response instead)
+        # SMS DELIVERY
         sms_sent = False
-        print("⚠️ SMS delivery disabled - OTP exposed in development response")
+        if FREE_SMS:
+            try:
+                import requests as _requests
+                fast2sms_key = os.getenv("FAST2SMS_API_KEY", "")
+                if fast2sms_key:
+                    resp = _requests.get(
+                        "https://www.fast2sms.com/dev/bulkV2",
+                        params={
+                            "authorization": fast2sms_key,
+                            "route": "q",
+                            "message": f"Your OTP is {otp_code}. Valid for 10 minutes.",
+                            "numbers": phone_number.lstrip("+"),
+                        },
+                        timeout=10,
+                    )
+                    result = resp.json()
+                    sms_sent = bool(result.get("return"))
+                else:
+                    resp = _requests.post(
+                        "https://textbelt.com/text",
+                        data={
+                            "phone": phone_number,
+                            "message": f"Your OTP is {otp_code}. Valid for 10 minutes.",
+                            "key": "textbelt",
+                        },
+                        timeout=10,
+                    )
+                    result = resp.json()
+                    sms_sent = bool(result.get("success"))
+                print("FREE SMS RESULT:", result)
+            except Exception as e:
+                print("❌ FREE SMS ERROR:", str(e))
+                sms_sent = False
+        else:
+            print("⚠️ SMS delivery disabled - OTP exposed in development response")
 
         # Production: require SMS delivery, never expose OTP
         if ENVIRONMENT == "production":

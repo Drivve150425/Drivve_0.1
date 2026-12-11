@@ -7,7 +7,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
-  TouchableWithoutFeedback,
   Alert,
   ActivityIndicator,
   Text,
@@ -31,25 +30,55 @@ import { getRecentHistory, saveToRecentHistory, clearRecentHistory, removeFromRe
 import { useFocusEffect } from '@react-navigation/native';
 
 export default function LocationSearchScreen({ navigation, route }) {
-  const { type } = route.params; // "from" or "to"
+  const type = route.params?.type || 'from'; // "from" or "to"
   const { user } = useAuth();
   const phoneNumber = user?.phone_number;
   
   // Get the current from/to locations from route params for validation
   const currentFromLocation = route.params?.currentFromLocation;
   const currentToLocation = route.params?.currentToLocation;
-  
-  const [selectedLocation, setSelectedLocation] = useState(null);
-  const [mapRegion, setMapRegion] = useState({
-    latitude: 28.6139,
-    longitude: 77.2090,
-    latitudeDelta: 0.1,
-    longitudeDelta: 0.1,
-  });
+
+  // --- Initial map positioning (mirrors the working Step1/Step2 pattern) ---
+  // Step2/Step1 render MapView inside an explicitly-sized container using
+  // initialRegion. LocationSearchScreen previously used a controlled
+  // `region` + absoluteFill inside a KeyboardAvoidingView(behavior="height")
+  // wrapped in TouchableWithoutFeedback, which left the native Google map
+  // with a zero/incorrect size on Android (blank map) and swallowed gestures.
+  const resolveCoords = (loc) => {
+    if (!loc) return null;
+    const lat = loc.latitude ?? loc.lat ?? loc.coords?.latitude ?? loc.coordinates?.[1];
+    const lng = loc.longitude ?? loc.lng ?? loc.lon ?? loc.coords?.longitude ?? loc.coordinates?.[0];
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+    return { latitude, longitude };
+  };
+
+  const initialCoords =
+    resolveCoords(route.params?.initialLocation) ||
+    resolveCoords(currentFromLocation) ||
+    resolveCoords(currentToLocation);
+
+  const [initialRegion] = useState(() =>
+    initialCoords
+      ? { ...initialCoords, latitudeDelta: 0.05, longitudeDelta: 0.05 }
+      : {
+          latitude: 28.6139,
+          longitude: 77.2090,
+          latitudeDelta: 0.1,
+          longitudeDelta: 0.1,
+        }
+  );
+
+  const [selectedLocation, setSelectedLocation] = useState(
+    resolveCoords(route.params?.initialLocation)
+  );
   const [loadingCurrentLocation, setLoadingCurrentLocation] = useState(false);
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [confirmAddress, setConfirmAddress] = useState('');
   const [selectedAddressData, setSelectedAddressData] = useState(null);
+  const [addressLoading, setAddressLoading] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [filteredSavedAddresses, setFilteredSavedAddresses] = useState([]);
   const [savedSearchQuery, setSavedSearchQuery] = useState('');
@@ -93,6 +122,7 @@ const renderCategoryButton = (category) => (
   const mapRef = useRef(null);
   const slideAnim = useRef(new Animated.Value(300)).current;
   const autocompleteRef = useRef(null);
+  const addressRequestRef = useRef(0);
 
   // Group saved addresses by category
   const groupedAddresses = savedAddresses.reduce((groups, address) => {
@@ -118,6 +148,32 @@ const renderCategoryButton = (category) => (
   useEffect(() => {
     loadSavedAddresses();
     loadRecentHistory();
+  }, []);
+
+  // Centre on the device's last known position when no location was passed
+  // in. Uses the cached position only, so it never triggers a permission
+  // prompt just by opening this screen.
+  useEffect(() => {
+    if (initialCoords) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const last = await Location.getLastKnownPositionAsync();
+        const coords = resolveCoords(last?.coords);
+        if (!cancelled && coords && mapRef.current) {
+          mapRef.current.animateToRegion(
+            { ...coords, latitudeDelta: 0.05, longitudeDelta: 0.05 },
+            500
+          );
+        }
+      } catch (e) {
+        // Non-fatal: the default region stays on screen.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Filter saved addresses when search query changes
@@ -268,6 +324,8 @@ const renderCategoryButton = (category) => (
     }
 
     // Show confirmation before proceeding
+    addressRequestRef.current += 1;
+    setAddressLoading(false);
     setConfirmAddress(address);
     setSelectedLocation({ latitude: lat, longitude: lng });
     setSelectedAddressData(locationData);
@@ -292,7 +350,10 @@ const renderCategoryButton = (category) => (
     }).start();
   };
 const confirmSelection = () => {
-    if (!selectedLocation || !confirmAddress) return;
+    // Never confirm while a reverse-geocode lookup is still in flight,
+    // otherwise a stale/"Loading address..." label could be returned
+    // alongside freshly dragged coordinates.
+    if (addressLoading || !selectedLocation || !confirmAddress || confirmAddress === 'Loading address...') return;
 
     // ✅ Ensure coordinates are properly formatted
     const location = {
@@ -338,6 +399,8 @@ const confirmSelection = () => {
 };
 
   const cancelSelection = () => {
+    addressRequestRef.current += 1;
+    setAddressLoading(false);
     setConfirmVisible(false);
     setSelectedLocation(null);
     setConfirmAddress('');
@@ -365,7 +428,31 @@ const confirmSelection = () => {
     }
   };
 
-  const handleMapLongPress = useCallback(async (e) => {
+  // Reverse-geocode the given coordinates into the confirm sheet.
+  // Guarded by a request counter so a slow lookup for an earlier
+  // long-press/drag cannot overwrite the address of a newer selection,
+  // and blocks confirmation (addressLoading) until it resolves.
+  const refreshAddressForLocation = async (latitude, longitude) => {
+    const requestId = ++addressRequestRef.current;
+    setAddressLoading(true);
+    setConfirmAddress('Loading address...');
+    const address = await reverseGeocode(latitude, longitude);
+    if (addressRequestRef.current !== requestId) return;
+    setConfirmAddress(address);
+    setAddressLoading(false);
+  };
+
+  const showConfirmSheet = () => {
+    setConfirmVisible(true);
+    Animated.spring(slideAnim, {
+      toValue: 0,
+      useNativeDriver: true,
+      friction: 8,
+      tension: 40,
+    }).start();
+  };
+
+  const handleMapLongPress = async (e) => {
     const { latitude, longitude } = e.nativeEvent.coordinate;
     
     // Create temporary location for validation
@@ -382,19 +469,10 @@ const confirmSelection = () => {
     }
     
     setSelectedLocation({ latitude, longitude });
-    setConfirmAddress('Loading address...');
-    setConfirmVisible(true);
-
-    Animated.spring(slideAnim, {
-      toValue: 0,
-      useNativeDriver: true,
-      friction: 8,
-      tension: 40,
-    }).start();
-
-    const address = await reverseGeocode(latitude, longitude);
-    setConfirmAddress(address);
-  }, [currentFromLocation, currentToLocation, type]);
+    setSelectedAddressData(tempLocation);
+    showConfirmSheet();
+    await refreshAddressForLocation(latitude, longitude);
+  };
 
   const getCurrentLocation = async () => {
     setLoadingCurrentLocation(true);
@@ -411,18 +489,14 @@ const confirmSelection = () => {
 
       const { latitude, longitude } = location.coords;
 
-      // Get address from coordinates
-      const address = await reverseGeocode(latitude, longitude);
-      
       const locationData = {
-        label: address,
+        label: "Current location",
         coordinates: [longitude, latitude],
-        full_address: address,
         latitude: latitude,
         longitude: longitude,
       };
 
-      // Validate location
+      // Validate location (coordinate comparison happens before label)
       if (!validateAndSelect(locationData)) {
         setLoadingCurrentLocation(false);
         return;
@@ -439,15 +513,9 @@ const confirmSelection = () => {
       }
       
       setSelectedLocation({ latitude, longitude });
-      setConfirmAddress(address);
-      setConfirmVisible(true);
-
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        useNativeDriver: true,
-        friction: 8,
-        tension: 40,
-      }).start();
+      setSelectedAddressData(locationData);
+      showConfirmSheet();
+      await refreshAddressForLocation(latitude, longitude);
 
       if (Platform.OS !== 'web') {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -504,6 +572,8 @@ const confirmSelection = () => {
       }
       
       setSelectedLocation(coords);
+      addressRequestRef.current += 1;
+      setAddressLoading(false);
       setConfirmAddress(address.full_address);
       setConfirmVisible(true);
       Animated.spring(slideAnim, {
@@ -541,7 +611,9 @@ const confirmSelection = () => {
         }
         
         setSelectedLocation(coords);
-        setConfirmAddress(address.full_address);
+        addressRequestRef.current += 1;
+      setAddressLoading(false);
+      setConfirmAddress(address.full_address);
         setConfirmVisible(true);
         Animated.spring(slideAnim, {
           toValue: 0,
@@ -596,7 +668,9 @@ const confirmSelection = () => {
           latitude: historyItem.latitude,
           longitude: historyItem.longitude
         });
-        setConfirmAddress(historyItem.label);
+        addressRequestRef.current += 1;
+          setAddressLoading(false);
+          setConfirmAddress(historyItem.label);
         setConfirmVisible(true);
         Animated.spring(slideAnim, {
           toValue: 0,
@@ -639,6 +713,8 @@ const confirmSelection = () => {
           }
           
           setSelectedLocation(coords);
+          addressRequestRef.current += 1;
+          setAddressLoading(false);
           setConfirmAddress(historyItem.label);
           setConfirmVisible(true);
           Animated.spring(slideAnim, {
@@ -779,13 +855,63 @@ const confirmSelection = () => {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
 
+      {/* Android: app.json uses softwareKeyboardLayoutMode="pan", so the
+          window is panned (not resized) for the keyboard. behavior="height"
+          here resized this container to ~0 when the keyboard opened and
+          left the native map blank; 'padding' is iOS-only. */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <View style={{ flex: 1 }}>
+          <View style={styles.screen}>
+
+            {/* GOOGLE MAP BACKGROUND - rendered first (bottom layer) inside
+                an explicit flex container, exactly like the working maps in
+                Step1/Step2. Previously this was absoluteFillObject behind
+                the search sheet, inside TouchableWithoutFeedback, which
+                gave the native map an incorrect size and blocked gestures. */}
+            <View style={styles.mapContainer}>
+              <MapView
+                ref={mapRef}
+                provider={PROVIDER_GOOGLE}
+                style={styles.map}
+                initialRegion={initialRegion}
+                mapType="standard"
+                zoomEnabled
+                scrollEnabled
+                rotateEnabled
+                pitchEnabled={false}
+                showsCompass={false}
+                showsMyLocationButton={false}
+                toolbarEnabled={false}
+                moveOnMarkerPress={false}
+                onPress={() => Keyboard.dismiss()}
+                onLongPress={handleMapLongPress}
+              >
+                {selectedLocation && (
+                  <Marker
+                    coordinate={selectedLocation}
+                    draggable
+                    pinColor={type === 'from' ? '#22C55E' : '#EF4444'}
+                    title={type === 'from' ? 'Pickup' : 'Destination'}
+                    onDragEnd={(e) => {
+                      const { latitude, longitude } = e.nativeEvent.coordinate;
+                      const draggedLocation = {
+                        label: confirmAddress,
+                        coordinates: [longitude, latitude],
+                        latitude,
+                        longitude,
+                      };
+                      if (!validateAndSelect(draggedLocation)) return;
+                      setSelectedLocation({ latitude, longitude });
+                      setSelectedAddressData(draggedLocation);
+                      showConfirmSheet();
+                      refreshAddressForLocation(latitude, longitude);
+                    }}
+                  />
+                )}
+              </MapView>
+            </View>
 
             {/* BACK BUTTON */}
             <TouchableOpacity
@@ -811,30 +937,8 @@ const confirmSelection = () => {
               </TouchableOpacity>
             </View>
 
-            {/* GOOGLE MAP BACKGROUND */}
-            <MapView
-              ref={mapRef}
-              provider={PROVIDER_GOOGLE}
-              style={StyleSheet.absoluteFillObject}
-              region={mapRegion}
-              onRegionChangeComplete={setMapRegion}
-              onLongPress={handleMapLongPress}
-            >
-              {selectedLocation && (
-                <Marker 
-                  coordinate={selectedLocation} 
-                  draggable 
-                  onDragEnd={(e) => {
-                    const { latitude, longitude } = e.nativeEvent.coordinate;
-                    setSelectedLocation({ latitude, longitude });
-                    reverseGeocode(latitude, longitude).then(setConfirmAddress);
-                  }}
-                />
-              )}
-            </MapView>
-
             {/* MAP TAP HINT */}
-            <View style={styles.mapHint}>
+            <View style={styles.mapHint} pointerEvents="none">
               <Ionicons name="hand-left-outline" size={16} color={Colors.white} />
               <Text style={styles.mapHintText}>Long press to select location</Text>
             </View>
@@ -873,6 +977,14 @@ const confirmSelection = () => {
                 autoFocus={false} // Explicitly set autoFocus to false
               />
 
+              {/* Lower sheet sections scroll within the bounded panel so
+                  the map stays visible above it (incl. with keyboard open) */}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                style={styles.searchScroll}
+              >
               {/* Use My Current Location Button Below Search Bar */}
               <TouchableOpacity 
                 style={styles.currentLocationButton}
@@ -934,6 +1046,7 @@ const confirmSelection = () => {
                   </ScrollView>
                 </View>
               )}
+              </ScrollView>
             </View>
 
             {/* CONFIRM LOCATION BOTTOM SHEET */}
@@ -960,16 +1073,16 @@ const confirmSelection = () => {
                     <Text style={styles.confirmCancelText}>Cancel</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={styles.confirmOkBtn}
+                    style={[styles.confirmOkBtn, addressLoading && styles.confirmOkBtnDisabled]}
                     onPress={confirmSelection}
+                    disabled={addressLoading}
                   >
-                    <Text style={styles.confirmOkText}>Confirm</Text>
+                    <Text style={styles.confirmOkText}>{addressLoading ? 'Locating...' : 'Confirm'}</Text>
                   </TouchableOpacity>
                 </View>
               </Animated.View>
             )}
           </View>
-        </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
 
       {/* Recent History Full Modal with Search Bar */}
@@ -1149,6 +1262,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fff',
   },
+  screen: {
+    flex: 1,
+    backgroundColor: '#F3F4F6',
+  },
+  mapContainer: {
+    flex: 1,
+    width: '100%',
+  },
+  map: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
   backButton: {
     position: 'absolute',
     top: Platform.OS === 'ios' ? 60 : 40,
@@ -1207,7 +1333,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    maxHeight: '70%',
+    maxHeight: '62%',
+    zIndex: 10,
     backgroundColor: '#fff',
     borderTopLeftRadius: 25,
     borderTopRightRadius: 25,
@@ -1217,6 +1344,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.1,
     shadowRadius: 10,
+  },
+  searchScroll: {
+    flexShrink: 1,
   },
   autocompleteContainer: {
     flex: 0,
@@ -1444,6 +1574,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: Colors.primary,
     alignItems: 'center',
+  },
+  confirmOkBtnDisabled: {
+    opacity: 0.5,
   },
   confirmOkText: {
     fontSize: 15,
